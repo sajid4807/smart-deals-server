@@ -1,15 +1,41 @@
 const express = require('express');
 const cors = require('cors');
 require('dotenv').config()
+const admin = require("firebase-admin");
 const { MongoClient, ServerApiVersion, ObjectId } = require('mongodb');
 const app = express();
 const port = process.env.PORT || 3000;
+
+const serviceAccount = require("./smart-deals-firebase-admin-key.json");
+
+admin.initializeApp({
+  credential: admin.credential.cert(serviceAccount)
+});
+
 
 // middleware
 app.use(cors());
 app.use(express.json())
 
-const uri = `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASS}@cluster0.vyznij5.mongodb.net/?appName=Cluster0`;
+const verifyFirebaseToken = async(req,res,next) => {
+    const authorization = req.headers.authorization
+    if(!authorization){
+        return res.status(401).send({message: 'unauthorized access'})
+    }
+    const token = authorization.split(' ')[1];
+    try{
+        const decoded = await admin.auth().verifyIdToken(token)
+        console.log(decoded)
+        req.token_email = decoded.email
+        next()
+
+    }
+    catch(error){
+        return res.status(401).send({message: 'unauthorize access'})
+    }
+}
+
+const uri = `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASS}@cluster0.a47ogqg.mongodb.net/?retryWrites=true&w=majority`;
 
 const client = new MongoClient(uri, {
     serverApi: {
@@ -73,12 +99,13 @@ async function run() {
 
         app.get('/products/:id', async (req, res) => {
             const id = req.params.id;
-            const query = { _id: new ObjectId(id) }
+            const query = { _id: id }
             const result = await productsCollection.findOne(query);
             res.send(result);
         })
 
-        app.post('/products', async (req, res) => {
+        app.post('/products',verifyFirebaseToken, async (req, res) => {
+            // console.log('headers in the call', req.headers)
             const newProduct = req.body;
             const result = await productsCollection.insertOne(newProduct);
             res.send(result);
@@ -107,11 +134,15 @@ async function run() {
         })
 
         // bids related apis
-        app.get('/bids', async (req, res) => {
+        app.get('/bids', verifyFirebaseToken, async (req, res) => {
             const email = req.query.email;
             const query = {};
             if (email) {
                 query.buyer_email = email;
+                if(email !== req.token_email){
+                    
+                    return res.status(403).send({message:'forbidden access'})
+                }
             }
 
             const cursor = bidsCollection.find(query);
@@ -124,18 +155,6 @@ async function run() {
             const productId = req.params.productId;
             const query = { product: productId }
             const cursor = bidsCollection.find(query).sort({ bid_price: -1 })
-            const result = await cursor.toArray();
-            res.send(result);
-        })
-
-        app.get('/bids', async (req, res) => {
-
-            const query = {};
-            if (query.email) {
-                query.buyer_email = email;
-            }
-
-            const cursor = bidsCollection.find(query);
             const result = await cursor.toArray();
             res.send(result);
         })
